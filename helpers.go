@@ -8,30 +8,36 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"os"
 	"strings"
 )
 
 func HandleJSONRequestParams(w http.ResponseWriter, r *http.Request) {
-	var p RouteParams
 
-	err := decodeJSONBody(w, r, &p)
-	if err != nil {
-		var mr *malformedRequest
-		if errors.As(err, &mr) {
-			http.Error(w, mr.msg, mr.status)
+	if r.Header.Get("API-KEY") == os.Getenv("API_KEY") {
+		var p RouteParams
+
+		err := decodeJSONBody(w, r, &p)
+		if err != nil {
+			var mr *malformedRequest
+			if errors.As(err, &mr) {
+				http.Error(w, mr.msg, mr.status)
+			} else {
+				log.Print(err.Error())
+				http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+			}
+			return
+		}
+		ok, rez, err := try_robo_Login(p.Email, p.Password)
+		if err != nil {
+			log.Fatalf("Error: %v", err)
 		} else {
-			log.Print(err.Error())
-			http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+			if ok {
+				JSONPayloadResponse(w, rez)
+			}
 		}
-		return
-	}
-	ok, rez, err := try_robo_Login(p.Email, p.Password)
-	if err != nil {
-		log.Fatalf("Error: %v", err)
 	} else {
-		if ok {
-			ImagePayloadResponse(w, rez)
-		}
+		w.WriteHeader(http.StatusForbidden)
 	}
 
 }
@@ -45,20 +51,9 @@ func JSONPayloadResponse(w http.ResponseWriter, p any) {
 	}
 }
 
-// server string array buffer as image response
-// you don't need a fucking image writer
-func ImagePayloadResponse(w http.ResponseWriter, p string) {
-	buff := []byte(p)
-	w.Header().Set("Content-Type", "image/png")
-	_, err := w.Write(buff)
-	if err != nil {
-		log.Fatalf("Err: %#v", err)
-	}
-}
-
 // Example:
-// parseJSON(jsonstring, &v)
-func parseJSON(jsonstring string, v any) {
+// parseJSONString(jsonstring, &v)
+func parseJSONString(jsonstring string, v any) {
 	resBytes := []byte(jsonstring)
 
 	err := json.Unmarshal(resBytes, &v)
@@ -121,51 +116,6 @@ func JSONPostHeader(url string, body any, header map[string]string) (string, err
 	return string(responseBody), nil
 }
 
-// Take query and return body for QR Code
-func TransformerUpitaStanja(upit UpitStanja) QRBody {
-	var prvi string
-	var drugi string
-	var treci string
-	var amount string
-	var saldoUkupan float64 = upit.UpitStanjaSaldoOpstList[0].UpitStanjaSaldoList[0].SaldoUkupan
-	unpack(strings.Split(upit.UpitStanjaSaldoOpstList[0].UpitStanjaSaldoList[0].RacunCeo, "-"), &prvi, &drugi, &treci)
-
-	if debug {
-		amount = "RSD253,00"
-	} else {
-		amount = fmt.Sprintf("RSD%s", strings.ReplaceAll(fmt.Sprintf("%.2f", saldoUkupan), ".", ","))
-		if saldoUkupan <= 0.0 {
-			log.Fatalf("Vrednost poreza je ispod 0, %f", saldoUkupan)
-		}
-	}
-
-	return QRBody{
-		K:  "PR",
-		V:  "01",
-		C:  "1",
-		R:  fmt.Sprintf("%s%s%s", prvi, fmt.Sprintf("%013s", drugi), treci),
-		N:  fmt.Sprintf("LPA %s", upit.UpitStanjaSaldoOpstList[0].NazivOpstine),
-		I:  amount,
-		Sf: "253",
-		S:  "Porez na Imovinu od Fizickih Lica",
-		Ro: strings.ReplaceAll(upit.UpitStanjaSaldoOpstList[0].PozivNaBroj, " ", ""),
-	}
-}
-
-// POST Request and get QR Code from Body
-// return str
-func GenerateQR(qrbody QRBody, auth string) string {
-	responseBody, err := JSONPostHeader(qrCodeURL, &qrbody, map[string]string{
-		"Content-Type":  "application/json",
-		"authorization": auth,
-	})
-	if err != nil {
-		log.Fatal(err)
-	}
-	return responseBody
-
-}
-
 type malformedRequest struct {
 	status int
 	msg    string
@@ -175,23 +125,6 @@ func (mr *malformedRequest) Error() string {
 	return mr.msg
 }
 
-/*
-Usage:
-
-	var p RouteParams
-
-	err := decodeJSONBody(w, r, &p)
-	if err != nil {
-		var mr *malformedRequest
-		if errors.As(err, &mr) {
-			http.Error(w, mr.msg, mr.status)
-		} else {
-			log.Print(err.Error())
-			http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
-		}
-		return
-	}
-*/
 func decodeJSONBody(w http.ResponseWriter, r *http.Request, dst interface{}) error {
 	ct := r.Header.Get("Content-Type")
 	if ct != "" {

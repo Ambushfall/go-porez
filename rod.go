@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -10,29 +9,40 @@ import (
 	"github.com/go-rod/rod/lib/launcher"
 )
 
-func try_robo_Login(email string, password string) (success bool, response string, err error) {
-
+func try_robo_Login(email string, password string) (success bool, response UpitStanja, err error) {
+	var hasGotData bool
 	browser := startNativeOrPORT()
 	// startMonitor(browser)
 	defer browser.MustClose()
 	router := browser.HijackRequests()
 	defer router.MustStop()
 	done := make(chan bool, 1)
-	var rez string
+	var rez UpitStanja
+	router.MustAdd("https://prijava.eid.gov.rs/oauth2/userinfo", func(ctx *rod.Hijack) {
+		_ = ctx.LoadResponse(http.DefaultClient, true)
+		p := ctx.Response.Body()
 
-	router.MustAdd("https://prijava.eid.gov.rs/oauth2/userinfo", RoboHandlerResponse(func(ctx *rod.Hijack) {
-		if len(upitStanja.UpitStanjaSaldoOpstList) >= 1 {
-			qrbody := TransformerUpitaStanja(upitStanja)
-			response := GenerateQR(qrbody, ctx.Request.Header("Authorization"))
-			rez = response
-			go worker(done)
-		} else {
-			err = errors.New("empty name")
-			fmt.Println("Porez se ne moze proveriti trenutno, nema povratnih informacija")
+		if (len(p) > 5) && (!hasGotData) {
+			if len(ctx.Request.Header("Authorization")) > 5 {
+				hasGotData = true
+			}
+
+			parseJSONString(p, &jsonRes)
+			upitData.Pib = jsonRes.HTTPSchemaIDRsClaimsUmcn
+			responseBody, err := JSONPostHeader(requestURL, &upitData, map[string]string{
+				"Content-Type":  "application/json",
+				"authorization": ctx.Request.Header("Authorization"),
+			})
+			if err != nil {
+				log.Fatal(err)
+			}
+			parseJSONString(responseBody, &upitStanja)
+			// fmt.Println(responseBody)
+			// handler(ctx)
+			rez = upitStanja
 			go worker(done)
 		}
-
-	}))
+	})
 
 	go router.Run()
 
@@ -49,36 +59,10 @@ func try_robo_Login(email string, password string) (success bool, response strin
 	return true, rez, err
 }
 
-func RoboHandlerResponse(handler func(ctx *rod.Hijack)) func(*rod.Hijack) {
-	return func(ctx *rod.Hijack) {
-		_ = ctx.LoadResponse(http.DefaultClient, true)
-		p := ctx.Response.Body()
-
-		if (len(p) > 5) && (!hasGotData) {
-			if len(ctx.Request.Header("Authorization")) > 5 {
-				hasGotData = true
-			}
-
-			parseJSON(p, &jsonRes)
-			upitData.Pib = jsonRes.HTTPSchemaIDRsClaimsUmcn
-			responseBody, err := JSONPostHeader(requestURL, &upitData, map[string]string{
-				"Content-Type":  "application/json",
-				"authorization": ctx.Request.Header("Authorization"),
-			})
-			if err != nil {
-				log.Fatal(err)
-			}
-			// fmt.Println(responseBody)
-			parseJSON(responseBody, &upitStanja)
-			handler(ctx)
-		}
-	}
-}
-
 func instantiateBrowser(u string) *rod.Browser {
 	return rod.New().
 		ControlURL(u).
-		// SlowMotion(2 * time.Second).
+		// SlowMotion(1 * time.Second).
 		// Trace(true).
 		MustConnect()
 
@@ -99,7 +83,7 @@ func startNativeOrPORT() *rod.Browser {
 		if exists {
 			u, err := launcher.New().
 				Bin(path).
-				Headless(true).
+				Headless(false).
 				Devtools(false).
 				Launch()
 
