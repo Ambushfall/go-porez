@@ -10,7 +10,20 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"time"
 )
+
+func perfMiddleware(handler func(http.ResponseWriter, *http.Request)) func(http.ResponseWriter, *http.Request) {
+	return func(w http.ResponseWriter, r *http.Request) {
+		startTime := time.Now() // Start the timer
+		// h.ServeHTTP(w, r)                 // Serve the actual request
+		handler(w, r)
+		duration := time.Since(startTime) // Calculate the duration
+
+		// Log the request details and time taken
+		log.Printf("Request: %s %s took %s\n", r.Method, r.URL.Path, duration)
+	}
+}
 
 func HandleJSONRequestParams(w http.ResponseWriter, r *http.Request) {
 

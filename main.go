@@ -28,7 +28,7 @@ func main() {
 
 	ports := ":8080"
 
-	http.HandleFunc("/", HandleJSONRequestParams)
+	http.HandleFunc("/", perfMiddleware(HandleJSONRequestParams))
 
 	str := fmt.Sprintf("Server is running at %q", ports)
 	fmt.Println(str)
